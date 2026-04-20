@@ -1,0 +1,22 @@
+{
+  "name": "dnd-map-ui",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n server,ui -c blue,green \"pnpm --filter @dnd-map/server dev\" \"pnpm --filter @dnd-map/ui dev\"",
+    "dev:server": "pnpm --filter @dnd-map/server dev",
+    "dev:ui": "pnpm --filter @dnd-map/ui dev",
+    "dev:agent": "pnpm --filter @dnd-map/world-ops-agent dev",
+    "test:agent": "pnpm --filter @dnd-map/world-ops-agent test",
+    "smoke:agent": "pnpm --filter @dnd-map/world-ops-agent smoke",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "gen:startup-maps": "tsx scripts/gen-startup-maps.ts",
+    "verify:startup-maps": "tsx scripts/verify-startup-maps.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3",
+    "ws": "^8.18.0"
+  }
+}

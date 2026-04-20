@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+#
+# start — Launch the D&D Map MVP (server + UI + ngrok tunnel)
+#
+# Usage: ./start
+#
+# Writes PIDs to .pids so ./stop can tear everything down.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
+PIDFILE="$ROOT/.pids"
+UI_PORT=5173
+SERVER_PORT=9090
+
+# -----------------------------------------------------------------------
+# Guard: already running?
+# -----------------------------------------------------------------------
+if [[ -f "$PIDFILE" ]]; then
+  echo "[start] Looks like services are already running (.pids file exists)."
+  echo "        Run ./stop first, or delete .pids if stale."
+  exit 1
+fi
+
+# -----------------------------------------------------------------------
+# Dependency check
+# -----------------------------------------------------------------------
+if ! command -v pnpm &>/dev/null; then
+  echo "[start] pnpm not found. Install it: npm i -g pnpm"
+  exit 1
+fi
+
+if ! command -v ngrok &>/dev/null; then
+  echo "[start] ngrok not found. Install it: https://ngrok.com/download"
+  exit 1
+fi
+
+# -----------------------------------------------------------------------
+# Install deps if needed
+# -----------------------------------------------------------------------
+if [[ ! -d "$ROOT/node_modules" ]]; then
+  echo "[start] Installing dependencies..."
+  pnpm install
+fi
+
+# -----------------------------------------------------------------------
+# Start MCP server
+# -----------------------------------------------------------------------
+echo "[start] Starting MCP server on port $SERVER_PORT..."
+MAP_SERVER_PORT=$SERVER_PORT pnpm --filter @dnd-map/server start > "$ROOT/.server.log" 2>&1 &
+SERVER_PID=$!
+
+# Wait for server to listen
+for i in $(seq 1 30); do
+  if lsof -i ":$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    break
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    echo "[start] Server failed to start. Check .server.log"
+    exit 1
+  fi
+  sleep 0.3
+done
+
+if ! lsof -i ":$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "[start] Server did not start in time. Check .server.log"
+  kill "$SERVER_PID" 2>/dev/null || true
+  exit 1
+fi
+echo "[start] MCP server running (PID $SERVER_PID)"
+
+# -----------------------------------------------------------------------
+# Start Vite UI dev server
+# -----------------------------------------------------------------------
+echo "[start] Starting UI on port $UI_PORT..."
+pnpm --filter @dnd-map/ui dev > "$ROOT/.ui.log" 2>&1 &
+UI_PID=$!
+
+# Wait for UI to listen
+for i in $(seq 1 30); do
+  if lsof -i ":$UI_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    break
+  fi
+  if ! kill -0 "$UI_PID" 2>/dev/null; then
+    echo "[start] UI failed to start. Check .ui.log"
+    kill "$SERVER_PID" 2>/dev/null || true
+    exit 1
+  fi
+  sleep 0.3
+done
+
+if ! lsof -i ":$UI_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "[start] UI did not start in time. Check .ui.log"
+  kill "$SERVER_PID" 2>/dev/null || true
+  kill "$UI_PID" 2>/dev/null || true
+  exit 1
+fi
+echo "[start] UI running (PID $UI_PID)"
+
+# -----------------------------------------------------------------------
+# Start ngrok tunnel
+# -----------------------------------------------------------------------
+echo "[start] Starting ngrok tunnel to port $UI_PORT..."
+ngrok http "$UI_PORT" --log=stdout > "$ROOT/.ngrok.log" 2>&1 &
+NGROK_PID=$!
+
+# Wait for ngrok to establish tunnel and extract URL
+NGROK_URL=""
+for i in $(seq 1 30); do
+  NGROK_URL=$(curl -s http://127.0.0.1:4040/api/tunnels 2>/dev/null | \
+    grep -o '"public_url":"https://[^"]*"' | head -1 | cut -d'"' -f4) || true
+  if [[ -n "$NGROK_URL" ]]; then
+    break
+  fi
+  if ! kill -0 "$NGROK_PID" 2>/dev/null; then
+    echo "[start] ngrok failed to start. Check .ngrok.log"
+    echo "        Continuing without tunnel..."
+    NGROK_PID=""
+    break
+  fi
+  sleep 0.5
+done
+
+# -----------------------------------------------------------------------
+# Write PID file
+# -----------------------------------------------------------------------
+{
+  echo "SERVER_PID=$SERVER_PID"
+  echo "UI_PID=$UI_PID"
+  [[ -n "${NGROK_PID:-}" ]] && echo "NGROK_PID=$NGROK_PID"
+} > "$PIDFILE"
+
+# -----------------------------------------------------------------------
+# Summary
+# -----------------------------------------------------------------------
+echo ""
+echo "========================================"
+echo "  D&D Map MVP — Running"
+echo "========================================"
+echo ""
+echo "  MCP Server:  ws://localhost:$SERVER_PORT"
+echo "  UI (local):  http://localhost:$UI_PORT"
+if [[ -n "$NGROK_URL" ]]; then
+  echo "  UI (public): $NGROK_URL"
+fi
+echo ""
+echo "  Logs: .server.log  .ui.log  .ngrok.log"
+echo "  Stop: ./stop"
+echo "========================================"

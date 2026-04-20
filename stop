@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+#
+# stop — Shut down the D&D Map MVP (server + UI + ngrok tunnel)
+#
+# Usage: ./stop
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+PIDFILE="$ROOT/.pids"
+
+if [[ ! -f "$PIDFILE" ]]; then
+  echo "[stop] No .pids file found. Nothing to stop."
+  exit 0
+fi
+
+echo "[stop] Reading PIDs from .pids..."
+
+# Source the PID file
+source "$PIDFILE"
+
+# Kill ngrok first (least critical)
+if [[ -n "${NGROK_PID:-}" ]]; then
+  if kill -0 "$NGROK_PID" 2>/dev/null; then
+    echo "[stop] Stopping ngrok (PID $NGROK_PID)..."
+    kill "$NGROK_PID" 2>/dev/null || true
+  else
+    echo "[stop] ngrok already stopped."
+  fi
+fi
+
+# Kill UI
+if [[ -n "${UI_PID:-}" ]]; then
+  if kill -0 "$UI_PID" 2>/dev/null; then
+    echo "[stop] Stopping UI (PID $UI_PID)..."
+    kill "$UI_PID" 2>/dev/null || true
+  else
+    echo "[stop] UI already stopped."
+  fi
+fi
+
+# Kill server
+if [[ -n "${SERVER_PID:-}" ]]; then
+  if kill -0 "$SERVER_PID" 2>/dev/null; then
+    echo "[stop] Stopping server (PID $SERVER_PID)..."
+    kill "$SERVER_PID" 2>/dev/null || true
+  else
+    echo "[stop] Server already stopped."
+  fi
+fi
+
+# Also kill any child processes on these ports as safety net
+for port in 9090 5173; do
+  pids=$(lsof -ti ":$port" 2>/dev/null || true)
+  if [[ -n "$pids" ]]; then
+    echo "[stop] Cleaning up leftover processes on port $port..."
+    echo "$pids" | xargs kill 2>/dev/null || true
+  fi
+done
+
+# Clean up
+rm -f "$PIDFILE"
+rm -f "$ROOT/.server.log" "$ROOT/.ui.log" "$ROOT/.ngrok.log"
+
+echo "[stop] All services stopped."

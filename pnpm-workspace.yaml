@@ -1,0 +1,5 @@
+packages:
+  - shared
+  - mcp-map-server
+  - mcp-world-ops-agent
+  - ui
